@@ -13,7 +13,10 @@ app = Flask(__name__)
 app.secret_key = os.environ.get("SESSION_SECRET", "your-secret-key-here")
 
 # Database configuration
-app.config['SQLALCHEMY_DATABASE_URI'] = os.environ.get('DATABASE_URL', 'sqlite:///portfolio.db')
+db_url = os.environ.get('DATABASE_URL', 'sqlite:///portfolio.db')
+if db_url.startswith("postgres://"):
+    db_url = db_url.replace("postgres://", "postgresql://", 1)
+app.config['SQLALCHEMY_DATABASE_URI'] = db_url
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 
 # Email configuration
@@ -105,15 +108,19 @@ def contact():
             return redirect(url_for('contact'))
         
         try:
-            # 1. Save to Database
-            new_message = ContactMessage(
-                name=name,
-                email=email,
-                subject=subject,
-                message=message_content
-            )
-            db.session.add(new_message)
-            db.session.commit()
+            # 1. Save to Database (handled for Vercel's read-only filesystem)
+            try:
+                new_message = ContactMessage(
+                    name=name,
+                    email=email,
+                    subject=subject,
+                    message=message_content
+                )
+                db.session.add(new_message)
+                db.session.commit()
+            except Exception as db_err:
+                app.logger.warning(f"Skipping database save (likely on Vercel): {str(db_err)}")
+                db.session.rollback()
             
             # 2. Send Email Notification
             msg = Message(
