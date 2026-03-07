@@ -3,7 +3,7 @@ import logging
 from datetime import datetime
 from flask import Flask, render_template, request, flash, redirect, url_for, jsonify
 from flask_sqlalchemy import SQLAlchemy
-from flask_mail import Mail, Message
+import requests
 
 # Set up logging for debugging
 logging.basicConfig(level=logging.DEBUG)
@@ -20,16 +20,7 @@ app.secret_key = os.environ.get("SESSION_SECRET", "your-secret-key-here")
 app.config['SQLALCHEMY_DATABASE_URI'] = os.environ.get('DATABASE_URL', 'sqlite:///../instance/portfolio.db')
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 
-# Email configuration
-app.config['MAIL_SERVER'] = 'smtp.gmail.com'
-app.config['MAIL_PORT'] = 587
-app.config['MAIL_USE_TLS'] = True
-app.config['MAIL_USERNAME'] = 'jaganpanigrahi2004@gmail.com'
-app.config['MAIL_PASSWORD'] = 'kkhfbtohtnnjslzr'
-app.config['MAIL_DEFAULT_SENDER'] = 'jaganpanigrahi2004@gmail.com'
-
 db = SQLAlchemy(app)
-mail = Mail(app)
 
 class ContactMessage(db.Model):
     id = db.Column(db.Integer, primary_key=True)
@@ -123,13 +114,29 @@ def contact():
                 app.logger.warning(f"Skipping database save (likely on Vercel): {str(db_err)}")
                 db.session.rollback()
             
-            # 2. Send Email Notification
-            msg = Message(
-                subject=f"Portfolio Inquiry: {subject}",
-                recipients=['jaganpanigrahi2004@gmail.com'],
-                body=f"New Message from {name} ({email}):\n\n{message_content}"
-            )
-            mail.send(msg)
+            # 2. Send Email Notification using Resend API (HTTP Port 443 - allowed by Render)
+            resend_api_key = os.environ.get("RESEND_API_KEY", "re_4qQpxFQi_BBrUAxqf7iYUYUN42B48qP9v")
+            if resend_api_key:
+                headers = {
+                    'Authorization': f'Bearer {resend_api_key}',
+                    'Content-Type': 'application/json'
+                }
+                
+                # Note: 'onboarding@resend.dev' works for sending TO the verified email on Resend free tier
+                payload = {
+                    "from": "onboarding@resend.dev",
+                    "to": "jaganpanigrahi2004@gmail.com",
+                    "subject": f"Portfolio Inquiry: {subject}",
+                    "html": f"<p><strong>New message from {name} ({email}):</strong></p><p>{message_content}</p>"
+                }
+                
+                response = requests.post('https://api.resend.com/emails', headers=headers, json=payload)
+                
+                if response.status_code not in [200, 201]:
+                    app.logger.error(f"Failed to send email via Resend: {response.text}")
+            else:
+                app.logger.warning("RESEND_API_KEY is not set. Email notification skipped.")
+            
             
             if request.is_json:
                 return jsonify({"success": "Message sent and saved successfully!"}), 200
